@@ -139,6 +139,9 @@ func (h *RegisteredJobHandler) GetRegisteredJob(c *gin.Context, jobID types.UUID
 
 // UpdateRegisteredJob godoc
 func (h *RegisteredJobHandler) UpdateRegisteredJob(c *gin.Context, jobID types.UUID) {
+	if !requireAdmin(c) {
+		return
+	}
 	tenantID, exists := c.Get(auth.AUTH_TENANT_ID_KEY)
 	if !exists {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "tenant ID missing from the request context: the tenant middleware did not run"})

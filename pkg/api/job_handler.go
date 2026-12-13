@@ -18,6 +18,9 @@ import (
 
 // DeleteJob implements api.ServerInterface.
 func (h *CronHandler) DeleteJob(c *gin.Context, id types.UUID) {
+	if !requireAdmin(c) {
+		return
+	}
 	tenantID, exists := c.Get(auth.AUTH_TENANT_ID_KEY)
 	if !exists {
 		c.JSON(http.StatusInternalServerError, helpers.ErrorStringResponse("tenant ID missing from the request context: the tenant middleware did not run"))

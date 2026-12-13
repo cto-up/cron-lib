@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/cto-up/core-lib/pkg/shared/auth"
 	api "github.com/cto-up/cron-lib/api/openapi"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -40,6 +41,7 @@ func TestHandlersExplainMissingTenant(t *testing.T) {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+			c.Set(auth.AUTH_CLAIMS, map[string]interface{}{"ADMIN": true})
 
 			call(c)
 
