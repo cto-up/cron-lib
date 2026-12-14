@@ -5,7 +5,7 @@ go 1.25.4
 // replace github.com/cto-up/core-lib => ../core-lib
 
 require (
-	github.com/cto-up/core-lib v0.9.0
+	github.com/cto-up/core-lib v0.15.0
 	github.com/gin-gonic/gin v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.6
@@ -53,4 +53,5 @@ require (
 	golang.org/x/text v0.40.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
+	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 )
