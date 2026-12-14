@@ -447,3 +447,61 @@ func TestRegisterRefusesInvalidScheduleAndRecordsWhy(t *testing.T) {
 		t.Errorf("registration_error = %q after a valid registration, want NULL", *recorded)
 	}
 }
+
+// office#873: a name past the column loses every log of the job, so the app
+// does not start with one.
+func TestANameOver128CharactersStopsTheStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	jm := newTestManager(t, ctx, "cron_lib_test_long_name")
+	job := func(n int) *testJob {
+		return &testJob{name: strings.Repeat("é", n), tenantID: "tenant-a", run: func(context.Context) error { return nil }}
+	}
+
+	if err := jm.Register(job(128)); err != nil {
+		t.Fatalf("128 characters refused: %v", err)
+	}
+	err := jm.Register(job(129))
+	if err == nil || !strings.Contains(err.Error(), "129") || !strings.Contains(err.Error(), "128") {
+		t.Fatalf("Register(129 characters) = %v, want a refusal with the size and the limit", err)
+	}
+	if len(jm.jobs) != 1 {
+		t.Errorf("%d jobs kept, want 1", len(jm.jobs))
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Error("RegisterJob let the app start without the job's log")
+		}
+	}()
+	jm.RegisterJob(job(129))
+}
+
+func TestAScheduleFasterThanTheShortestIntervalIsRefused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	jm := newTestManager(t, ctx, "cron_lib_test_fast_schedule")
+
+	for i, tc := range []struct {
+		schedule string
+		refused  bool
+	}{
+		{"* * * * * *", true},
+		{"*/4 * * * * *", true},
+		{"@every 4s", true},
+		{"0,1 0 3 * * *", true},
+		{"*/5 * * * * *", false}, // the fastest jobs in use: Office's meeting mail and notes
+		{"*/30 * * * * *", false},
+		{"0 0 3 * * *", false},
+		{"@hourly", false},
+	} {
+		err := jm.Register(&testJob{name: fmt.Sprintf("test.fast.%d", i), tenantID: "tenant-a", schedule: tc.schedule,
+			run: func(context.Context) error { return nil }})
+		if (err != nil) != tc.refused {
+			t.Errorf("%q: %v, want refused = %v", tc.schedule, err, tc.refused)
+		}
+		if tc.refused && err != nil && !strings.Contains(err.Error(), "5s") {
+			t.Errorf("%q: %v does not say the limit", tc.schedule, err)
+		}
+	}
+}

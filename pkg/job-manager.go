@@ -7,6 +7,7 @@ import (
 	"log"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -95,15 +96,62 @@ func newJobManager(ctx context.Context, connPool *pgxpool.Pool) *JobManager {
 // validated here is exactly one AddFunc accepts.
 var scheduleParser = cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 
+const (
+	// MaxNameChars is the width of cron_job_audit_logs.job_name: past it the job runs
+	// and loses its log.
+	MaxNameChars = 128
+	// MinInterval is the shortest time between two runs.
+	MinInterval = 5 * time.Second
+)
+
+// ErrNameTooLong is a job whose log could not be written.
+var ErrNameTooLong = errors.New("cron job name too long")
+
+func checkName(name string) error {
+	if n := utf8.RuneCountInString(name); n > MaxNameChars {
+		return fmt.Errorf("%w: %q is %d characters; the limit is %d. Shorten what the job's Name() returns",
+			ErrNameTooLong, name, n, MaxNameChars)
+	}
+	return nil
+}
+
+// CheckSchedule refuses a schedule the cron parser rejects, or one that runs
+// more often than MinInterval.
+func CheckSchedule(schedule string) error {
+	parsed, err := scheduleParser.Parse(schedule)
+	if err != nil {
+		return fmt.Errorf("invalid cron schedule %q: %w", schedule, err)
+	}
+	// Enough runs to cross every second a schedule can name, minute after minute.
+	const sampled = 120
+	last := parsed.Next(time.Now())
+	for range sampled {
+		next := parsed.Next(last)
+		if next.IsZero() {
+			break
+		}
+		if gap := next.Sub(last); gap < MinInterval {
+			return fmt.Errorf("cron schedule %q runs %s apart; the shortest interval is %s. Write a slower schedule", schedule, gap, MinInterval)
+		}
+		last = next
+	}
+	return nil
+}
+
 // RegisterJob adds a job to the job manager. A failure is logged and recorded
 // on the job's cron_registered_jobs row; use Register to receive it as an error.
+// It panics on a name over MaxNameChars, so the app does not start with one.
 func (jm *JobManager) RegisterJob(job Job) {
 	if err := jm.Register(job); err != nil {
+		if errors.Is(err, ErrNameTooLong) {
+			panic(err)
+		}
 		log.Printf("Error registering job: %v", err)
 	}
 }
 
-// Register adds a job to the job manager. A schedule the cron parser rejects is
+// Register adds a job to the job manager. A name over MaxNameChars is refused
+// and nothing is stored. A schedule CheckSchedule rejects is
 // refused: the job is not scheduled, the reason is stored as registration_error
 // on its cron_registered_jobs row, and it is returned. A failure to write that
 // row is returned too, though a valid job is still scheduled.
@@ -115,6 +163,10 @@ func (jm *JobManager) Register(job Job) error {
 	tenantID := job.TenantID()
 	schedule := job.Schedule()
 
+	if err := checkName(jobName); err != nil {
+		return err
+	}
+
 	key := jobKey(jobName, tenantID)
 	for _, existingJob := range jm.jobs {
 		if jobKey(existingJob.Name(), existingJob.TenantID()) == key {
@@ -124,8 +176,8 @@ func (jm *JobManager) Register(job Job) error {
 	}
 
 	var scheduleErr error
-	if _, err := scheduleParser.Parse(schedule); err != nil {
-		scheduleErr = fmt.Errorf("job %s (tenant %s) not scheduled: invalid cron schedule %q: %w", jobName, tenantID, schedule, err)
+	if err := CheckSchedule(schedule); err != nil {
+		scheduleErr = fmt.Errorf("job %s (tenant %s) not scheduled: %w", jobName, tenantID, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
