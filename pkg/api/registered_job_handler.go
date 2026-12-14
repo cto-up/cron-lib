@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -26,6 +27,8 @@ func registeredJobLookupError(c *gin.Context, jobID types.UUID, err error) {
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("loading registered job %s: %v", jobID, err)})
 }
+
+const maxLogPageSize = 50
 
 type RegisteredJobHandler struct {
 	store          *db.Store
@@ -230,6 +233,8 @@ func (h *RegisteredJobHandler) GetJobAuditLogs(c *gin.Context, jobID types.UUID,
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("pageSize must be a positive integer, got %q", c.Query("pageSize"))})
 		return
 	}
+	pageSize = min(pageSize, maxLogPageSize)
+	page = min(page, math.MaxInt32/pageSize) // past the last row: an empty page
 	sortBy := c.DefaultQuery("sortBy", "start_time")
 	order := c.DefaultQuery("order", "desc")
 
